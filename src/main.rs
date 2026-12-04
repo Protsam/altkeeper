@@ -416,7 +416,7 @@ async fn cmd_renew(
 
     // Si decide cosa rinnovare prima di parlare con Apple: se niente è in scadenza non si
     // accede affatto (meno login, meno rischio che Apple limiti le richieste).
-    let mut due: Vec<(&str, i64)> = Vec::new();
+    let mut due = Vec::new();
     let mut requested_found = false;
     for p in &latest {
         let Some(bundle) = p.bundle_id.as_deref() else {
@@ -456,7 +456,7 @@ async fn cmd_renew(
             ));
             continue;
         }
-        due.push((bundle, days));
+        due.push((bundle, days, p.increased_memory_limit));
     }
     if bundle_filter.is_some() && !requested_found {
         return Err(
@@ -482,7 +482,7 @@ async fn cmd_renew(
 
     let mut done = 0;
     let mut missing_app_ids = Vec::new();
-    for (bundle, days) in due {
+    for (bundle, days, increased_memory_limit) in due {
         let app = match apple::app_id_action(&ids, bundle, available_quantity) {
             apple::AppIdAction::Present => ids
                 .iter()
@@ -543,7 +543,9 @@ async fn cmd_renew(
         say(&format!(
             "   {bundle}: expires in {days} days, downloading a new profile..."
         ));
-        let new = apple::download_profile(&mut sess, &team, &app).await?;
+        let (new, expected) =
+            apple::download_renewal_profile(&mut sess, &team, &app, bundle, increased_memory_limit)
+                .await?;
         say(&crate::tr!(
             format!(
                 "      nuovo profilo valido fino al {}",
@@ -555,15 +557,6 @@ async fn cmd_renew(
             )
         ));
         let bytes: Vec<u8> = new.encoded_profile.into();
-        let expected =
-            profile::parse(&bytes).ok_or("Downloaded provisioning profile cannot be verified.")?;
-        if expected.team_id.as_deref() != Some(team_id.as_str())
-            || expected.bundle_id.as_deref() != Some(bundle)
-        {
-            return Err(
-                "Downloaded provisioning profile does not match the requested team and app.".into(),
-            );
-        }
         let mut first_link = Some(link);
         let completion = renewal_wait::await_install(
             || {

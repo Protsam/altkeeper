@@ -24,7 +24,7 @@ scheduling behavior.
 
 The dashboard's IPA upload signs and installs the selected IPA using the Apple ID for the active
 device profile. This may register the iPhone and create development App IDs and certificates on
-the Apple team. Uploads are limited to 1 GiB. Keep the dashboard private and review its job log.
+the Apple team. Uploads are limited to 2 GiB. Keep the dashboard private and review its job log.
 
 The optional JIT setting attempts to launch the installed app and enable JIT. If JIT activation
 fails, the app remains installed and the job log reports the failure.

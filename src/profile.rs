@@ -5,6 +5,9 @@ use std::io::{self, Cursor};
 use std::path::Path;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+const INCREASED_MEMORY_LIMIT_ENTITLEMENT: &str =
+    "com.apple.developer.kernel.increased-memory-limit";
+
 pub struct PhoneProfile {
     /// Per ora non usato: servirà a togliere dal telefono i profili sostituiti.
     #[allow(dead_code)]
@@ -14,6 +17,7 @@ pub struct PhoneProfile {
     /// Bundle ID senza il prefisso del team (es. `com.spotify.client.ABCDE12345`).
     pub bundle_id: Option<String>,
     pub expires: Option<plist::Date>,
+    pub increased_memory_limit: bool,
 }
 
 impl PhoneProfile {
@@ -155,9 +159,8 @@ pub fn parse(raw: &[u8]) -> Option<PhoneProfile> {
         .and_then(|a| a.first())
         .and_then(|v| v.as_string())
         .map(str::to_string);
-    let app_identifier = d
-        .get("Entitlements")
-        .and_then(|v| v.as_dictionary())
+    let entitlements = d.get("Entitlements").and_then(|v| v.as_dictionary());
+    let app_identifier = entitlements
         .and_then(|e| e.get("application-identifier"))
         .and_then(|v| v.as_string())
         .map(str::to_string);
@@ -172,7 +175,21 @@ pub fn parse(raw: &[u8]) -> Option<PhoneProfile> {
         team_id,
         bundle_id,
         expires: d.get("ExpirationDate").and_then(|v| v.as_date()),
+        increased_memory_limit: entitlements
+            .and_then(|e| e.get(INCREASED_MEMORY_LIMIT_ENTITLEMENT))
+            .and_then(|v| v.as_boolean())
+            == Some(true),
     })
+}
+
+pub fn parse_for_renewal(raw: &[u8], team: &str, bundle: &str) -> Result<PhoneProfile, String> {
+    let profile = parse(raw).ok_or("Downloaded provisioning profile cannot be verified.")?;
+    if profile.team_id.as_deref() != Some(team) || profile.bundle_id.as_deref() != Some(bundle) {
+        return Err(
+            "Downloaded provisioning profile does not match the requested team and app.".into(),
+        );
+    }
+    Ok(profile)
 }
 
 const BACKUP_KEEP_AFTER_EXPIRY: Duration = Duration::from_secs(30 * 24 * 60 * 60);
@@ -267,7 +284,49 @@ mod tests {
             expires: Some(plist::Date::from(
                 SystemTime::now() + Duration::from_secs(days * 86_400),
             )),
+            increased_memory_limit: false,
         }
+    }
+
+    fn renewal_profile_xml(memory_limit_value: Option<&str>) -> String {
+        let entitlement = memory_limit_value.map_or_else(String::new, |value| {
+            format!("<key>{INCREASED_MEMORY_LIMIT_ENTITLEMENT}</key>{value}")
+        });
+        format!(
+            r#"<?xml version="1.0" encoding="UTF-8"?>
+            <plist version="1.0"><dict>
+                <key>UUID</key><string>new-profile</string>
+                <key>TeamIdentifier</key><array><string>TEAM</string></array>
+                <key>Entitlements</key><dict>
+                    <key>application-identifier</key><string>TEAM.com.example.app.TEAM</string>
+                    {entitlement}
+                </dict>
+            </dict></plist>"#
+        )
+    }
+
+    #[test]
+    fn increased_memory_limit_requires_a_true_boolean_entitlement() {
+        for (entitlement, enabled) in [
+            (Some("<true/>"), true),
+            (Some("<false/>"), false),
+            (Some("<string>true</string>"), false),
+            (None, false),
+        ] {
+            let xml = renewal_profile_xml(entitlement);
+            let profile =
+                parse_for_renewal(xml.as_bytes(), "TEAM", "com.example.app.TEAM").unwrap();
+            assert_eq!(profile.increased_memory_limit, enabled);
+        }
+    }
+
+    #[test]
+    fn renewed_profile_requires_matching_team_and_raw_bundle_id() {
+        let xml = renewal_profile_xml(Some("<true/>"));
+        let bytes = xml.as_bytes();
+        assert!(parse_for_renewal(bytes, "OTHER", "com.example.app.TEAM").is_err());
+        assert!(parse_for_renewal(bytes, "TEAM", "com.example.app").is_err());
+        assert!(parse_for_renewal(b"invalid", "TEAM", "com.example.app.TEAM").is_err());
     }
 
     #[test]

@@ -44,7 +44,7 @@ const MAX_RETRIES: u8 = 2;
 const DAY_SECS: u64 = 24 * 60 * 60;
 const MAX_JOB_LINES: usize = 300;
 const CHECK_TIMEOUT: Duration = Duration::from_secs(45 + 12 * phone::MAX_SAVED_ADDRESSES as u64);
-const MAX_IPA_BYTES: usize = 1024 * 1024 * 1024;
+const MAX_IPA_BYTES: usize = 2 * 1024 * 1024 * 1024;
 const PENDING_IPA_TTL: u64 = 15 * 60;
 static ANY_PROFILE_BUSY: AtomicBool = AtomicBool::new(false);
 
@@ -2166,7 +2166,7 @@ async fn receive_ipa(
             if next_size > MAX_IPA_BYTES {
                 return Err((
                     StatusCode::PAYLOAD_TOO_LARGE,
-                    "IPA exceeds the 1 GiB limit.".into(),
+                    "IPA exceeds the 2 GiB limit.".into(),
                 ));
             }
             upload
@@ -2231,7 +2231,7 @@ async fn install(
         };
     }
     spawn_job(guard, move |app| {
-        run_install(app, uploaded, None, None, false, false)
+        run_install(app, uploaded, None, None, false, false, false)
     });
     json_ok()
 }
@@ -2276,6 +2276,10 @@ async fn inspect_install(
     let enable_jit = uri
         .query()
         .is_some_and(|q| q.split('&').any(|part| part == "enable_jit=true"));
+    let increased_memory_limit = uri.query().is_some_and(|q| {
+        q.split('&')
+            .any(|part| part == "increased_memory_limit=true")
+    });
     let revoke_existing_certificates = uri.query().is_some_and(|q| {
         q.split('&')
             .any(|part| part == "revoke_existing_certificates=true")
@@ -2294,6 +2298,7 @@ async fn inspect_install(
                 None,
                 None,
                 enable_jit,
+                increased_memory_limit,
                 revoke_existing_certificates,
             )
         });
@@ -2346,6 +2351,8 @@ struct ConfirmInstallReq {
     keep_extensions: Vec<String>,
     #[serde(default)]
     enable_jit: bool,
+    #[serde(default)]
+    increased_memory_limit: bool,
     #[serde(default)]
     display_name: Option<String>,
     #[serde(default)]
@@ -2456,6 +2463,7 @@ async fn confirm_install(
             Some(req.keep_extensions),
             identity,
             req.enable_jit,
+            req.increased_memory_limit,
             prepared.revoke_existing_certificates,
         )
     });
@@ -2807,6 +2815,7 @@ async fn run_install(
     selected_extensions: Option<Vec<String>>,
     identity: Option<NewInstallIdentity>,
     enable_jit: bool,
+    increased_memory_limit: bool,
     revoke_existing_certificates: bool,
 ) {
     let result = install_ipa(
@@ -2815,6 +2824,7 @@ async fn run_install(
         selected_extensions.as_deref(),
         identity.as_ref(),
         enable_jit,
+        increased_memory_limit,
         revoke_existing_certificates,
     )
     .await;
@@ -2857,6 +2867,7 @@ async fn install_ipa(
     selected_extensions: Option<&[String]>,
     identity: Option<&NewInstallIdentity>,
     enable_jit: bool,
+    increased_memory_limit: bool,
     revoke_existing_certificates: bool,
 ) -> Result<Option<String>, String> {
     let account = apple::load_account(&app.dir)?;
@@ -2912,6 +2923,7 @@ async fn install_ipa(
         selected_extensions,
         identity.and_then(|i| i.display_name.as_deref()),
         identity.and_then(|i| i.bundle_id.as_deref()),
+        increased_memory_limit,
         revoke_existing_certificates,
     )
     .await?;
@@ -2981,7 +2993,7 @@ async fn install_ipa(
 }
 
 /// Tempo massimo per l'installazione di un'app (upload AFC + installazione).
-const INSTALL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15 * 60);
+const INSTALL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30 * 60);
 
 /// La percentuale da scrivere nel log, o `None` se non è ancora cambiata di 10 punti
 /// dall'ultima scritta (`last`, -1 se nessuna). Il 100% si scrive sempre, una volta sola.
@@ -3419,6 +3431,17 @@ fn append_log(dir: &Path, lines: &[String], ok: bool) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn install_confirmation_memory_limit_is_opt_in() {
+        let mut request = json!({ "token": "test", "keep_extensions": [] });
+        let legacy: ConfirmInstallReq = serde_json::from_value(request.clone()).unwrap();
+        assert!(!legacy.increased_memory_limit);
+
+        request["increased_memory_limit"] = json!(true);
+        let opted_in: ConfirmInstallReq = serde_json::from_value(request).unwrap();
+        assert!(opted_in.increased_memory_limit);
+    }
+
     #[tokio::test]
     async fn api_routes_each_device_to_its_own_account_and_state() {
         let root = tempfile::tempdir().unwrap();
@@ -3937,6 +3960,7 @@ mod tests {
             expires: Some(plist::Date::from(
                 SystemTime::now() + Duration::from_secs(days * 86_400 + 3_600),
             )),
+            increased_memory_limit: false,
         }
     }
 

@@ -1316,6 +1316,10 @@
               <input id="install-enable-jit" type="checkbox">
               <span data-i18n="Enable JIT after installation (requires a mounted Developer Disk Image)">Enable JIT after installation (requires a mounted Developer Disk Image)</span>
             </label>
+            <label class="check">
+              <input id="install-increased-memory-limit" type="checkbox">
+              <span data-i18n="Increased Memory Limit">Increased Memory Limit</span>
+            </label>
             <label class="check" for="install-revoke-certs">
               <input id="install-revoke-certs" type="checkbox">
               <span data-i18n="Replace an existing Apple development certificate if needed">Replace an existing Apple development certificate if needed</span>
@@ -2452,11 +2456,13 @@ $("ext-confirm").onclick = async () => {
       display_name: $("install-display-name").value.trim() || null,
       bundle_id: $("install-bundle-id").value.trim() || null,
       enable_jit: $("install-enable-jit").checked,
+      increased_memory_limit: $("install-increased-memory-limit").checked,
     });
     pendingInstall = null;
     $("install-display-name").value = "";
     $("install-bundle-id").value = "";
     $("install-enable-jit").checked = false;
+    $("install-increased-memory-limit").checked = false;
     $("install-revoke-certs").checked = false;
     banner("install-error", "");
   } catch(e) {
@@ -2485,8 +2491,10 @@ $("install-form").onsubmit = async (ev) => {
     form.append("ipa", file);
     const customize = !!($("install-display-name").value.trim() || $("install-bundle-id").value.trim());
     const enableJit = $("install-enable-jit").checked;
+    const increasedMemoryLimit = $("install-increased-memory-limit").checked;
     const r = await fetch("/api/install/inspect?customize=" + String(customize)
       + "&enable_jit=" + String(enableJit)
+      + "&increased_memory_limit=" + String(increasedMemoryLimit)
       + "&revoke_existing_certificates=" + String(revokeExistingCertificates), {
       method: "POST",
       headers: { "X-Requested-With": "altkeeper", ...deviceHeaders() },
@@ -2501,6 +2509,7 @@ $("install-form").onsubmit = async (ev) => {
       $("install-display-name").value = "";
       $("install-bundle-id").value = "";
       $("install-enable-jit").checked = false;
+      $("install-increased-memory-limit").checked = false;
       $("install-revoke-certs").checked = false;
     }
     $("install-error").hidden = true;

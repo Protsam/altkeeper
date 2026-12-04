@@ -1015,7 +1015,7 @@ pub async fn ensure_app_id(
         .map_err(|e| e.to_string())
 }
 
-pub async fn download_profile(
+async fn download_profile(
     sess: &mut DeveloperSession,
     team: &DeveloperTeam,
     app: &AppId,
@@ -1023,6 +1023,41 @@ pub async fn download_profile(
     sess.download_team_provisioning_profile(team, app, DeveloperDeviceType::Ios)
         .await
         .map_err(|e| e.to_string())
+}
+
+pub async fn download_renewal_profile(
+    sess: &mut DeveloperSession,
+    team: &DeveloperTeam,
+    app: &AppId,
+    bundle: &str,
+    preserve_increased_memory_limit: bool,
+) -> Result<(Profile, crate::profile::PhoneProfile), String> {
+    let downloaded = download_profile(sess, team, app).await?;
+    let profile = crate::profile::parse_for_renewal(
+        downloaded.encoded_profile.as_ref(),
+        &team.team_id,
+        bundle,
+    )?;
+    if !preserve_increased_memory_limit || profile.increased_memory_limit {
+        return Ok((downloaded, profile));
+    }
+
+    // A re-registered App ID may have lost the installed profile's capability.
+    sess.add_increased_memory_limit(team, app)
+        .await
+        .map_err(|e| format!("Could not restore Increased Memory Limit for {bundle}: {e:#}"))?;
+    let downloaded = download_profile(sess, team, app).await?;
+    let profile = crate::profile::parse_for_renewal(
+        downloaded.encoded_profile.as_ref(),
+        &team.team_id,
+        bundle,
+    )?;
+    if !profile.increased_memory_limit {
+        return Err(format!(
+            "Apple's renewed provisioning profile for {bundle} is missing the Increased Memory Limit entitlement."
+        ));
+    }
+    Ok((downloaded, profile))
 }
 
 pub struct SignedApp {
@@ -1061,6 +1096,7 @@ pub async fn sign_ipa(
     selected_extensions: Option<&[String]>,
     display_name: Option<&str>,
     custom_bundle_id: Option<&str>,
+    increased_memory_limit: bool,
     revoke_existing_certificates: bool,
 ) -> Result<SignedApp, String> {
     let filename = ipa
@@ -1098,7 +1134,7 @@ pub async fn sign_ipa(
         .sign_app::<_, std::future::Ready<()>>(
             ipa.to_path_buf(),
             Some(team),
-            false,
+            increased_memory_limit,
             None::<fn(f32) -> std::future::Ready<()>>,
             None,
             // AltStore reads its own device ID from Info.plist when it refreshes itself.

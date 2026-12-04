@@ -23,7 +23,7 @@ profili. Per password e pianificazione, vedi [Account e rinnovi](accounts-and-re
 
 Il caricamento IPA dalla pagina web firma e installa il file selezionato usando l'Apple ID del
 profilo dispositivo attivo. L'operazione può registrare l'iPhone e creare App ID e certificati di
-sviluppo nel team Apple. Il limite di caricamento è 1 GiB. Mantieni privata la pagina e controlla
+sviluppo nel team Apple. Il limite di caricamento è 2 GiB. Mantieni privata la pagina e controlla
 il log dell'operazione.
 
 L'opzione JIT facoltativa prova ad avviare l'app installata e ad abilitare il JIT. Se l'attivazione
